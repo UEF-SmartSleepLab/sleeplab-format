@@ -47,7 +47,7 @@ def write_sample_arrays(
         subject: Subject,
         subject_path: Path,
         format: str = 'numpy',
-        zarr_chunksize: int | None = 5e6,
+        zarr_chunksize: int | None = 5_000_000,
         zarr_compression_level: int = 9) -> None:
     """Write all sample arrays of the subject.
     
@@ -55,9 +55,13 @@ def write_sample_arrays(
         subject: The sleeplab.models.Subject instance.
         subject_path: Path to the folder where the sample arrays are saved.
         format: The save format for the numerical arrays; `numpy`, `parquet` or `zarr`.
-        zarr_chunksize: The chunk size in bytes if `format='zarr'`.
+        zarr_chunksize: Target chunk size in bytes for `format='zarr'`, with at least
+            one sample per chunk. Use `None` for automatic chunking.
         zarr_compression_level: The compression level used with the Zstandard compression.
     """
+    if format == 'zarr' and zarr_chunksize is not None and zarr_chunksize <= 0:
+        raise ValueError('zarr_chunksize must be positive or None')
+
     for name, sarr in subject.sample_arrays.items():
         assert name == sarr.attributes.name
         sarr_path = subject_path / f'{sarr.attributes.name}'
@@ -75,21 +79,13 @@ def write_sample_arrays(
             np.save(sarr_path / arr_fname, arr, allow_pickle=False)
         elif format == 'zarr':
             arr_fname = 'data.zarr'
-            #shuffler = numcodecs.Shuffle(elementsize=4)
-            #delta = numcodecs.Delta(dtype='i2')
-            #compressor = numcodecs.Blosc(cname='zstd', clevel=5, shuffle=numcodecs.Blosc.NOSHUFFLE)
-            #compressor = numcodecs.Blosc(cname='zstd', clevel=9, shuffle=numcodecs.Blosc.NOSHUFFLE)
-            #compressor = numcodecs.Blosc(cname='lz4', clevel=5, shuffle=numcodecs.Blosc.NOSHUFFLE)
-            #compressor = numcodecs.ZFPY(mode=4, tolerance=1e-3)
-            #zarr.save_array(sarr_path / arr_fname, arr, filters=[shuffler, delta], compressor=compressor)
+            chunks = None
             if zarr_chunksize is not None:
-                # Chunk size from bytes to samples
-                chunks = (int(zarr_chunksize // arr.dtype.itemsize),)
-                z = zarr.array(arr, chunks=chunks)
+                # A chunk must contain at least one whole sample.
+                chunks = (max(1, int(zarr_chunksize // arr.dtype.itemsize)),)
 
-            #compressor = numcodecs.Blosc(cname='zstd', clevel=zarr_compression_level, shuffle=numcodecs.Blosc.NOSHUFFLE)
             compressor = numcodecs.Zstd(level=zarr_compression_level)
-            zarr.save_array(sarr_path / arr_fname, z, compressor=compressor)
+            zarr.save_array(sarr_path / arr_fname, arr, chunks=chunks, compressor=compressor)
         elif format == 'parquet':
             arr_fname = 'data.parquet'
 
